@@ -1,7 +1,7 @@
 name: yt_control
 description: A 2-in-1 Karaoke App (TV & Phone Remote).
 publish_to: 'none'
-version: 1.2.7+1
+version: 1.2.8+3001
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -34,3 +34,5 @@ dependency_overrides:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/karahome_logo.png

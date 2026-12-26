@@ -1,7 +1,7 @@
 abstract class WsProtocol {
   static const int port = 8080;
   static const String serviceType = '_karaoke-receiver._tcp';
-  static const String serviceName = 'YT Karaoke TV';
+  static const String serviceName = 'KaraHome TV';
 
   // Actions (Remote → TV)
   static const String playNow = 'play_now';

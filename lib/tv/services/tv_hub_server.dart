@@ -66,7 +66,7 @@ class TvHubServer {
   bool _stopped = false;
 
   TvHubServer({
-    String tvName = 'YT Karaoke TV',
+    String tvName = 'KaraHome TV',
     int port = defaultTvHubPort,
     int discoveryPort = defaultRoomDiscoveryPort,
     bool enableUdp = true,
@@ -83,7 +83,7 @@ class TvHubServer {
     Duration playConfirmTimeout = const Duration(milliseconds: 2200),
     int maxColdPlayRetries = 2,
     Duration positionSyncInterval = const Duration(seconds: 4),
-  })  : _tvName = tvName.trim().isEmpty ? 'YT Karaoke TV' : tvName.trim(),
+  })  : _tvName = tvName.trim().isEmpty ? 'KaraHome TV' : tvName.trim(),
         _port = port,
         _discoveryPort = discoveryPort,
         _enableUdp = enableUdp,

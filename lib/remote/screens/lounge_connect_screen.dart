@@ -639,17 +639,19 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
           const SizedBox(width: 4),
         ],
         Container(
-          width: 44,
-          height: 44,
+          width: 48,
+          height: 48,
           decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(13),
+            color: const Color(0xFF12121A),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(color: AppColors.border, width: 1),
           ),
-          child: const Icon(
-            Icons.cast_connected_rounded,
-            color: AppColors.primary,
-            size: 22,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: Image.asset(
+              'assets/images/karahome_logo.png',
+              fit: BoxFit.cover,
+            ),
           ),
         ),
         const SizedBox(width: 14),
@@ -658,7 +660,7 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Kết nối SmartTube TV',
+                'KaraHome',
                 style: TextStyle(
                   color: AppColors.textPrimary,
                   fontSize: 20,
@@ -668,7 +670,7 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
               ),
               SizedBox(height: 2),
               Text(
-                'Chọn bài karaoke từ điện thoại hoặc máy tính',
+                'Kết nối SmartTube TV',
                 style: TextStyle(
                   color: AppColors.textSecondary,
                   fontSize: 13,

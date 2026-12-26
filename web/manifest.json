@@ -1,11 +1,11 @@
 {
-    "name": "yt_control",
-    "short_name": "yt_control",
+    "name": "KaraHome",
+    "short_name": "KaraHome",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0B0B0F",
+    "theme_color": "#0B0B0F",
+    "description": "KaraHome — Ứng dụng karaoke 2-in-1 cho TV và điện thoại.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

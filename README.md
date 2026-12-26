@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🎤 YT Karaoke
+# 🎤 KaraHome
 
 ### Ứng dụng Karaoke 2-in-1 · Tivi & Điện thoại · 1 APK duy nhất
 
@@ -8,7 +8,7 @@
 [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?style=for-the-badge&logo=dart&logoColor=white)](https://dart.dev)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Android%20TV-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://www.android.com)
 [![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.2.7-brightgreen?style=for-the-badge)](https://github.com/TrDuy-pan3000/YT-Control/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.2.8-brightgreen?style=for-the-badge)](https://github.com/TrDuy-pan3000/YT-Control/releases/latest)
 
 <br/>
 
@@ -16,12 +16,12 @@
 
 <br/>
 
-## ⬇️ Tải Xuống APK (v1.2.7)
+## ⬇️ Tải Xuống APK (v1.2.8)
 
-Chỉ **1 file APK universal duy nhất** — cài được cho cả Android TV / TV Box (32-bit & 64-bit) lẫn điện thoại Android:
+Chỉ **1 file APK universal duy nhất** — cài được cho cả Android TV / TV Box (32-bit & 64-bit) lẫn điện thoại Android (tự động cài đè bản cũ giữ nguyên dữ liệu):
 
-<a href="https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.7/yt_control_v1.2.7.apk">
-  <img src="https://img.shields.io/badge/📥%20Tải%20APK%20Universal%20v1.2.7-55.4%20MB-FF5722?style=for-the-badge" alt="Download Universal APK v1.2.7" height="44"/>
+<a href="https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.8/karahome_v1.2.8.apk">
+  <img src="https://img.shields.io/badge/📥%20Tải%20KaraHome%20v1.2.8-55.9%20MB-FF5722?style=for-the-badge" alt="Download KaraHome Universal APK v1.2.8" height="44"/>
 </a>
 
 *Không cần tài khoản Google Play · Dùng chung 1 file cài cho cả TV và Điện thoại*
@@ -71,7 +71,7 @@ Chỉ **1 file APK universal duy nhất** — cài được cho cả Android TV 
 - **Mạng**: Cả hai thiết bị **phải cùng mạng Wi-Fi** nội bộ
 
 ### Bước 1: Tải APK
-👉 **[Tải APK Universal v1.2.7 (55.4 MB — dùng chung cho Tivi & Điện thoại)](https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.7/yt_control_v1.2.7.apk)**
+👉 **[Tải KaraHome Universal v1.2.8 (55.9 MB — dùng chung cho Tivi & Điện thoại)](https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.8/karahome_v1.2.8.apk)**
 
 ### Bước 2: Cài APK lên Tivi
 ```
@@ -215,7 +215,7 @@ flutter run
 Build **1 file APK universal duy nhất** (mặc định cho phát hành):
 ```bash
 flutter build apk --release
-# Output: build/app/outputs/flutter-apk/app-release.apk (~55.4 MB)
+# Output: build/app/outputs/flutter-apk/app-release.apk (~55.9 MB)
 ```
 Hoặc tùy chọn tách riêng theo kiến trúc CPU để giảm dung lượng:
 ```bash
@@ -228,7 +228,7 @@ flutter build apk --release --split-per-abi
 ### Chạy Unit Tests
 ```bash
 flutter test
-# Kết quả: 61/61 tests passed ✅
+# Kết quả: 64/64 tests passed ✅
 ```
 
 ---

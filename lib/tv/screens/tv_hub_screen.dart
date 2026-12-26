@@ -329,7 +329,7 @@ class _TvHubScreenState extends State<TvHubScreen>
     }
     if (_loungeState == RemoteConnectionState.connected) {
       return const _StatusMeta(
-        label: 'Sẵn sàng · Mở YT Karaoke trên điện thoại cùng Wi-Fi',
+        label: 'Sẵn sàng · Mở KaraHome trên điện thoại cùng Wi-Fi',
         color: AppColors.success,
         shouldPulse: true,
       );
@@ -449,18 +449,12 @@ class _TvHubScreenState extends State<TvHubScreen>
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 72,
-          height: 72,
+          width: 88,
+          height: 88,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                AppColors.primaryLight,
-                AppColors.primary,
-              ],
-            ),
+            color: const Color(0xFF12121A),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppColors.border, width: 1),
             boxShadow: const [
               BoxShadow(
                 color: AppColors.tvFocusGlow,
@@ -470,15 +464,17 @@ class _TvHubScreenState extends State<TvHubScreen>
               ),
             ],
           ),
-          child: const Icon(
-            Icons.mic_rounded,
-            size: 38,
-            color: Colors.white,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(23),
+            child: Image.asset(
+              'assets/images/karahome_logo.png',
+              fit: BoxFit.cover,
+            ),
           ),
         ),
         const SizedBox(height: 18),
         Text(
-          'YT Karaoke',
+          'KaraHome',
           textAlign: TextAlign.center,
           style: GoogleFonts.spaceGrotesk(
             fontSize: 44,

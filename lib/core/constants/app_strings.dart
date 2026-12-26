@@ -1,5 +1,5 @@
 abstract class AppStrings {
-  static const appName = 'YT Karaoke';
+  static const appName = 'KaraHome';
   static const modeTV = 'CHẾ ĐỘ TIVI';
   static const modeRemote = 'ĐIỀU KHIỂN TỪ XA';
   static const modeTVDesc = 'Dùng cho Android TV / TV Box';

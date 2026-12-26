@@ -29,7 +29,7 @@ String encodeTvHubBeacon({
   required String name,
   required int wsPort,
 }) {
-  final safeName = name.trim().isEmpty ? 'YT Karaoke TV' : name.trim();
+  final safeName = name.trim().isEmpty ? 'KaraHome TV' : name.trim();
   final b64Name = base64Url.encode(utf8.encode(safeName));
   return '$tvHubBeaconPrefix$screenId:$wsPort:$b64Name';
 }
@@ -49,7 +49,7 @@ DiscoveredTvHubBeacon? parseTvHubBeacon(String raw, {String? hostAddress}) {
     return null;
   }
 
-  String name = 'YT Karaoke TV';
+  String name = 'KaraHome TV';
   try {
     final decoded = utf8.decode(base64Url.decode(b64Name)).trim();
     if (decoded.isNotEmpty) {

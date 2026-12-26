@@ -19,9 +19,10 @@
     </queries>
 
     <application
-        android:label="YT Karaoke"
+        android:label="KaraHome"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/tv_banner"
         android:usesCleartextTraffic="true">
         
         <activity

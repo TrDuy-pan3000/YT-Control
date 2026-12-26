@@ -185,5 +185,208 @@ void main() {
         expect(await throwingService.getSuggestions('abc'), isEmpty);
       });
     });
+
+    group('InnerTube Search', () {
+      Map<String, dynamic> buildMockSearchResponse() {
+        return {
+          'contents': {
+            'twoColumnSearchResultsRenderer': {
+              'primaryContents': {
+                'sectionListRenderer': {
+                  'contents': [
+                    {
+                      'itemSectionRenderer': {
+                        'contents': [
+                          {
+                            'videoRenderer': {
+                              'videoId': 'vidNormal01',
+                              'title': {
+                                'runs': [
+                                  {'text': 'Tết Đong Đầy'},
+                                ],
+                              },
+                              'lengthText': {'simpleText': '4:04'},
+                              'publishedTimeText': {'simpleText': '7 năm trước'},
+                              'ownerText': {
+                                'runs': [
+                                  {'text': 'Focus Entertainment'},
+                                ],
+                              },
+                            },
+                          },
+                          {
+                            'videoRenderer': {
+                              'videoId': 'vidStreamed',
+                              'title': {'simpleText': 'Nhạc Tết Chill 2027'},
+                              'lengthText': {'simpleText': '1:00:25'},
+                              'publishedTimeText': {
+                                'simpleText': 'Streamed 1d ago',
+                              },
+                              'longBylineText': {
+                                'runs': [
+                                  {'text': 'CaoTri Official'},
+                                ],
+                              },
+                            },
+                          },
+                          {
+                            'videoRenderer': {
+                              'videoId': 'vidLiveNow1',
+                              'title': {'simpleText': 'Nhạc Tết Livestream'},
+                              'shortBylineText': {
+                                'runs': [
+                                  {'text': 'Live Channel'},
+                                ],
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                    {
+                      'itemSectionRenderer': {
+                        'contents': [
+                          {
+                            'videoRenderer': {
+                              'videoId': 'vidNormal01',
+                              'title': {'simpleText': 'Duplicate Video'},
+                              'lengthText': {'simpleText': '4:04'},
+                              'ownerText': {
+                                'runs': [
+                                  {'text': 'Focus Entertainment'},
+                                ],
+                              },
+                            },
+                          },
+                          {
+                            'videoRenderer': {
+                              'videoId': 'vidSecond02',
+                              'title': {'simpleText': 'Ngày Tết Quê Em'},
+                              'lengthText': {'simpleText': '1:2:03'},
+                              'shortBylineText': {
+                                'runs': [
+                                  {'text': 'Nhạc Xuân'},
+                                ],
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+      }
+
+      test('parses normal and Streamed videos across sections, skips live and deduplicates', () async {
+        final queries = <String>[];
+        final mockClient = MockClient((request) async {
+          expect(request.method, equals('POST'));
+          expect(
+            request.url.toString(),
+            equals('https://www.youtube.com/youtubei/v1/search?prettyPrint=false'),
+          );
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final client = (body['context'] as Map<String, dynamic>)['client']
+              as Map<String, dynamic>;
+          expect(client['hl'], equals('vi'));
+          expect(client['gl'], equals('VN'));
+          expect(body['params'], equals('EgIQAQ=='));
+          queries.add(body['query'] as String);
+
+          return http.Response.bytes(
+            utf8.encode(jsonEncode(buildMockSearchResponse())),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        });
+        final innerService = YouTubeSearchService(
+          httpClient: mockClient,
+          enableExplodeFallback: false,
+        );
+        addTearDown(() {
+          innerService.dispose();
+          mockClient.close();
+        });
+
+        final nonKaraoke = await innerService.search('tết', karaokeMode: false);
+        expect(nonKaraoke.length, equals(3));
+        expect(nonKaraoke[0].videoId, equals('vidNormal01'));
+        expect(nonKaraoke[0].duration, equals('04:04'));
+        expect(
+          nonKaraoke[0].thumbnailUrl,
+          equals('https://i.ytimg.com/vi/vidNormal01/mqdefault.jpg'),
+        );
+        expect(nonKaraoke[0].channelName, equals('Focus Entertainment'));
+        expect(nonKaraoke[1].videoId, equals('vidStreamed'));
+        expect(nonKaraoke[1].duration, equals('1:00:25'));
+        expect(nonKaraoke[1].channelName, equals('CaoTri Official'));
+        expect(nonKaraoke[2].videoId, equals('vidSecond02'));
+        expect(nonKaraoke[2].duration, equals('1:02:03'));
+        expect(nonKaraoke[2].channelName, equals('Nhạc Xuân'));
+
+        final karaoke = await innerService.search('tết', karaokeMode: true);
+        expect(karaoke.length, equals(3));
+        expect(queries, equals(['tết', 'tết karaoke']));
+      });
+
+      test('caches repeated searches and separates karaokeMode cache keys', () async {
+        var callCount = 0;
+        final mockClient = MockClient((request) async {
+          callCount++;
+          return http.Response.bytes(
+            utf8.encode(jsonEncode(buildMockSearchResponse())),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        });
+        final innerService = YouTubeSearchService(
+          httpClient: mockClient,
+          enableExplodeFallback: false,
+        );
+        addTearDown(() {
+          innerService.dispose();
+          mockClient.close();
+        });
+
+        await innerService.search('tết', karaokeMode: false);
+        await innerService.search('tết', karaokeMode: false);
+        expect(callCount, equals(1));
+
+        await innerService.search('tết', karaokeMode: true);
+        expect(callCount, equals(2));
+      });
+
+      test('returns empty list on HTTP 500 or thrown exception without throwing', () async {
+        final errorClient = MockClient((request) async {
+          return http.Response('Internal Server Error', 500);
+        });
+        final errorService = YouTubeSearchService(
+          httpClient: errorClient,
+          enableExplodeFallback: false,
+        );
+        addTearDown(() {
+          errorService.dispose();
+          errorClient.close();
+        });
+        expect(await errorService.search('tết', karaokeMode: false), isEmpty);
+
+        final throwingClient = MockClient((request) async {
+          throw Exception('Network failure');
+        });
+        final throwingService = YouTubeSearchService(
+          httpClient: throwingClient,
+          enableExplodeFallback: false,
+        );
+        addTearDown(() {
+          throwingService.dispose();
+          throwingClient.close();
+        });
+        expect(await throwingService.search('tết', karaokeMode: false), isEmpty);
+      });
+    });
  });
 }

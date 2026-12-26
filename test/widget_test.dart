@@ -145,6 +145,7 @@ void main() {
     );
 
     await tester.pumpAndSettle();
+    expect(find.text('KaraHome'), findsOneWidget);
     expect(find.text('Kết nối SmartTube TV'), findsOneWidget);
   });
 
