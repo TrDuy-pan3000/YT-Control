@@ -8,7 +8,7 @@
 [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?style=for-the-badge&logo=dart&logoColor=white)](https://dart.dev)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Android%20TV-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://www.android.com)
 [![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.2.5-brightgreen?style=for-the-badge)](https://github.com/TrDuy-pan3000/YT-Control/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.2.7-brightgreen?style=for-the-badge)](https://github.com/TrDuy-pan3000/YT-Control/releases/latest)
 
 <br/>
 
@@ -16,34 +16,15 @@
 
 <br/>
 
-## ⬇️ Tải Xuống APK (v1.2.5)
+## ⬇️ Tải Xuống APK (v1.2.7)
 
-Tải xuống bản APK tối ưu nhất cho thiết bị của bạn:
+Chỉ **1 file APK universal duy nhất** — cài được cho cả Android TV / TV Box (32-bit & 64-bit) lẫn điện thoại Android:
 
-<table>
-  <tr>
-    <td align="center">
-      <b>Tivi Box / Tivi phổ thông</b><br/>(Kiến trúc 32-bit - armeabi-v7a)
-    </td>
-    <td align="center">
-      <b>Điện thoại / Tivi đời mới</b><br/>(Kiến trúc 64-bit - arm64-v8a)
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <a href="https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.5/yt_control_v1.2.5_armeabi-v7a.apk">
-        <img src="https://img.shields.io/badge/📥%20Tải%20APK%2032--bit-16.5%20MB-FF5722?style=for-the-badge" alt="Download armeabi-v7a APK" height="40"/>
-      </a>
-    </td>
-    <td align="center">
-      <a href="https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.5/yt_control_v1.2.5_arm64-v8a.apk">
-        <img src="https://img.shields.io/badge/📥%20Tải%20APK%2064--bit-18.8%20MB-FF5722?style=for-the-badge" alt="Download arm64-v8a APK" height="40"/>
-      </a>
-    </td>
-  </tr>
-</table>
+<a href="https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.7/yt_control_v1.2.7.apk">
+  <img src="https://img.shields.io/badge/📥%20Tải%20APK%20Universal%20v1.2.7-55.4%20MB-FF5722?style=for-the-badge" alt="Download Universal APK v1.2.7" height="44"/>
+</a>
 
-*Không cần tài khoản Google Play · Bản build chia tách ABI giúp app siêu nhẹ (~15MB)*
+*Không cần tài khoản Google Play · Dùng chung 1 file cài cho cả TV và Điện thoại*
 
 </div>
 
@@ -90,8 +71,7 @@ Tải xuống bản APK tối ưu nhất cho thiết bị của bạn:
 - **Mạng**: Cả hai thiết bị **phải cùng mạng Wi-Fi** nội bộ
 
 ### Bước 1: Tải APK
-👉 **[Tải APK v1.2.5 cho Tivi Box/Tivi (armeabi-v7a - 16.5 MB)](https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.5/yt_control_v1.2.5_armeabi-v7a.apk)**
-👉 **[Tải APK v1.2.5 cho Điện thoại Remote/Tivi mới (arm64-v8a - 18.8 MB)](https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.5/yt_control_v1.2.5_arm64-v8a.apk)**
+👉 **[Tải APK Universal v1.2.7 (55.4 MB — dùng chung cho Tivi & Điện thoại)](https://github.com/TrDuy-pan3000/YT-Control/releases/download/v1.2.7/yt_control_v1.2.7.apk)**
 
 ### Bước 2: Cài APK lên Tivi
 ```
@@ -232,18 +212,23 @@ flutter run
 ```
 
 ### Build APK Release
-Để build ra các bản APK siêu nhẹ tương ứng cho từng kiến trúc CPU:
+Build **1 file APK universal duy nhất** (mặc định cho phát hành):
+```bash
+flutter build apk --release
+# Output: build/app/outputs/flutter-apk/app-release.apk (~55.4 MB)
+```
+Hoặc tùy chọn tách riêng theo kiến trúc CPU để giảm dung lượng:
 ```bash
 flutter build apk --release --split-per-abi
 # Output trong build/app/outputs/flutter-apk/:
-#  - app-armeabi-v7a-release.apk (~16.5MB)
-#  - app-arm64-v8a-release.apk (~18.8MB)
+#  - app-armeabi-v7a-release.apk (~17.3 MB)
+#  - app-arm64-v8a-release.apk (~19.6 MB)
 ```
 
 ### Chạy Unit Tests
 ```bash
 flutter test
-# Kết quả: 8/8 tests passed ✅
+# Kết quả: 61/61 tests passed ✅
 ```
 
 ---
