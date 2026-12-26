@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../core/models/song.dart';
 import '../../core/services/youtube_search_service.dart';
@@ -49,10 +49,21 @@ class DirectLoungeTransport implements RemoteTransport {
   StreamSubscription<RemoteConnectionState>? _connSub;
   StreamSubscription<QueueSnapshot>? _queueSub;
 
-  WebSocketChannel? _hubChannel;
+  WebSocket? _hubSocket;
   StreamSubscription<dynamic>? _hubSub;
   bool _usingTvHub = false;
+  bool _manualDisconnect = false;
+  PairedTv? _hubTargetTv;
+  Timer? _hubReconnectTimer;
+  Timer? _hubHeartbeatTimer;
+  int _hubReconnectAttempt = 0;
+  DateTime _lastHubActivityAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime? _volumeHoldUntil;
+  DateTime? _seekHoldUntil;
+  double? _seekHoldTarget;
+  String? _seekHoldVideoId;
+
+  static const List<int> _hubReconnectBackoffMs = [300, 800, 1500, 3000];
 
   DirectLoungeTransport({
     YouTubeLoungeClient? loungeClient,
@@ -81,18 +92,41 @@ class DirectLoungeTransport implements RemoteTransport {
   }
 
   PlaybackSnapshot _mergeIncomingPlayback(PlaybackSnapshot incoming) {
-    final holdUntil = _volumeHoldUntil;
-    if (holdUntil != null && DateTime.now().isBefore(holdUntil)) {
+    final now = DateTime.now();
+    var merged = incoming;
+
+    final volUntil = _volumeHoldUntil;
+    if (volUntil != null && now.isBefore(volUntil)) {
       if ((incoming.volume - _playbackSnapshot.value.volume).abs() <= 2) {
         _volumeHoldUntil = null;
-        return incoming;
+      } else {
+        merged = merged.copyWith(
+          volume: _playbackSnapshot.value.volume,
+          muted: _playbackSnapshot.value.muted,
+        );
       }
-      return incoming.copyWith(
-        volume: _playbackSnapshot.value.volume,
-        muted: _playbackSnapshot.value.muted,
-      );
     }
-    return incoming;
+
+    final seekUntil = _seekHoldUntil;
+    final seekTarget = _seekHoldTarget;
+    if (seekUntil != null && seekTarget != null) {
+      if (now.isAfter(seekUntil) || incoming.videoId != _seekHoldVideoId) {
+        _seekHoldUntil = null;
+        _seekHoldTarget = null;
+        _seekHoldVideoId = null;
+      } else if ((incoming.positionSeconds - seekTarget).abs() <= 3.0) {
+        _seekHoldUntil = null;
+        _seekHoldTarget = null;
+        _seekHoldVideoId = null;
+      } else {
+        merged = merged.copyWith(
+          positionSeconds: seekTarget,
+          updatedAt: _playbackSnapshot.value.updatedAt,
+        );
+      }
+    }
+
+    return merged;
   }
 
   void _bindStreams() {
@@ -356,99 +390,203 @@ class DirectLoungeTransport implements RemoteTransport {
     return null;
   }
 
-  Future<void> _closeTvHub() async {
+  void _closeTvHub({bool clearTarget = false}) {
+    _hubHeartbeatTimer?.cancel();
+    _hubHeartbeatTimer = null;
+    _hubReconnectTimer?.cancel();
+    _hubReconnectTimer = null;
     _usingTvHub = false;
     final sub = _hubSub;
     _hubSub = null;
     if (sub != null) {
-      await sub.cancel();
+      unawaited(sub.cancel());
     }
-    final channel = _hubChannel;
-    _hubChannel = null;
-    if (channel != null) {
-      try {
-        await channel.sink.close();
-      } catch (_) {}
+    final ws = _hubSocket;
+    _hubSocket = null;
+    if (ws != null) {
+      unawaited(
+        ws
+            .close()
+            .timeout(const Duration(milliseconds: 400), onTimeout: () {})
+            .catchError((_) {}),
+      );
+    }
+    if (clearTarget) {
+      _hubTargetTv = null;
+      _hubReconnectAttempt = 0;
     }
   }
 
   void _sendHubJson(Map<String, dynamic> payload) {
-    final channel = _hubChannel;
-    if (!_usingTvHub || channel == null) return;
+    final ws = _hubSocket;
+    if (!_usingTvHub || ws == null || ws.readyState != WebSocket.open) return;
     try {
-      channel.sink.add(jsonEncode(payload));
+      ws.add(jsonEncode(payload));
     } catch (_) {}
   }
 
-  Future<bool> _tryConnectTvHub(PairedTv tv) async {
-    if (_disposed || !tv.hasHub) return false;
-    final uri = Uri.parse('ws://${tv.hubHost}:${tv.hubPort}/hub');
-    final channel = WebSocketChannel.connect(uri);
+  void _startHubHeartbeat(WebSocket ws) {
+    _hubHeartbeatTimer?.cancel();
+    _hubHeartbeatTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (_disposed || _manualDisconnect || !identical(_hubSocket, ws)) {
+        _hubHeartbeatTimer?.cancel();
+        _hubHeartbeatTimer = null;
+        return;
+      }
+      if (ws.readyState != WebSocket.open ||
+          DateTime.now().difference(_lastHubActivityAt) >
+              const Duration(seconds: 8)) {
+        _handleHubClosed(ws);
+        return;
+      }
+      _sendHubJson({'type': 'ping'});
+    });
+  }
+
+  Future<WebSocket?> _openHubSocket(String host, int port) async {
+    final url = 'ws://$host:$port/hub';
     try {
-      await channel.ready.timeout(const Duration(milliseconds: 2500));
+      final ws = await WebSocket.connect(url)
+          .timeout(const Duration(milliseconds: 1200));
+      ws.pingInterval = const Duration(seconds: 5);
+      return ws;
     } catch (_) {
-      try {
-        await channel.sink.close();
-      } catch (_) {}
+      return null;
+    }
+  }
+
+  Future<bool> _tryConnectTvHub(
+    PairedTv tv, {
+    bool allowRediscover = true,
+  }) async {
+    if (_disposed || !tv.hasHub) return false;
+    _manualDisconnect = false;
+    _hubTargetTv = tv;
+
+    var targetTv = tv;
+    WebSocket? ws = await _openHubSocket(targetTv.hubHost!, targetTv.hubPort!);
+
+    if (ws == null && allowRediscover && !_disposed && !_manualDisconnect) {
+      final found = await LanRoomSync.discoverNearbyTvs(
+        timeout: const Duration(milliseconds: 900),
+      );
+      PairedTv? match;
+      for (final item in found) {
+        if (!item.hasHub) continue;
+        if (targetTv.screenId.isNotEmpty &&
+            item.screenId == targetTv.screenId) {
+          match = item;
+          break;
+        }
+      }
+      match ??= found.where((t) => t.hasHub).length == 1
+          ? found.firstWhere((t) => t.hasHub)
+          : null;
+      if (match != null &&
+          (match.hubHost != targetTv.hubHost ||
+              match.hubPort != targetTv.hubPort)) {
+        targetTv = targetTv.copyWith(
+          hubHost: match.hubHost,
+          hubPort: match.hubPort,
+        );
+        _hubTargetTv = targetTv;
+        ws = await _openHubSocket(targetTv.hubHost!, targetTv.hubPort!);
+      }
+    }
+
+    if (ws == null) {
       return false;
     }
 
-    if (_disposed) {
-      try {
-        await channel.sink.close();
-      } catch (_) {}
+    if (_disposed || _manualDisconnect) {
+      unawaited(ws.close().catchError((_) {}));
       return false;
     }
 
-    await _closeTvHub();
+    _closeTvHub();
     _usingTvHub = true;
-    _hubChannel = channel;
+    _hubSocket = ws;
+    _hubReconnectAttempt = 0;
+    _lastHubActivityAt = DateTime.now();
 
-    await _roomSync.stop();
-    await _lounge.disconnect();
+    unawaited(_roomSync.stop().catchError((_) {}));
+    unawaited(_lounge.disconnect().catchError((_) {}));
 
-    if (_disposed || !identical(_hubChannel, channel)) {
-      try {
-        await channel.sink.close();
-      } catch (_) {}
-      return false;
-    }
-
-    final connectedTv = tv.copyWith(lastConnectedAt: DateTime.now());
+    final connectedTv = targetTv.copyWith(lastConnectedAt: DateTime.now());
+    _hubTargetTv = connectedTv;
     _activeTv.value = connectedTv;
     _connectionState.value = RemoteConnectionState.connected;
     _connectionError.value = null;
 
     if (connectedTv.screenId.isNotEmpty && connectedTv.loungeToken.isNotEmpty) {
-      await _upsertSavedTv(connectedTv);
-      await _saveLastScreenId(connectedTv.screenId);
+      unawaited(_upsertSavedTv(connectedTv));
+      unawaited(_saveLastScreenId(connectedTv.screenId));
     }
 
-    _hubSub = channel.stream.listen(
+    _hubSub = ws.listen(
       (raw) => _handleHubMessage(raw, connectedTv),
-      onDone: () => _handleHubClosed(channel),
-      onError: (_) => _handleHubClosed(channel),
+      onDone: () => _handleHubClosed(ws!),
+      onError: (_) => _handleHubClosed(ws!),
       cancelOnError: true,
     );
+    _startHubHeartbeat(ws);
     return true;
   }
 
-  void _handleHubClosed(WebSocketChannel channel) {
-    if (!identical(_hubChannel, channel)) return;
-    _hubChannel = null;
+  void _handleHubClosed(WebSocket ws) {
+    if (!identical(_hubSocket, ws)) return;
+    _hubHeartbeatTimer?.cancel();
+    _hubHeartbeatTimer = null;
+    _hubSocket = null;
     final sub = _hubSub;
     _hubSub = null;
     _usingTvHub = false;
     if (sub != null) {
       unawaited(sub.cancel());
     }
-    if (!_disposed) {
-      _connectionState.value = RemoteConnectionState.disconnected;
+    unawaited(
+      ws
+          .close()
+          .timeout(const Duration(milliseconds: 300), onTimeout: () {})
+          .catchError((_) {}),
+    );
+    if (_disposed || _manualDisconnect) {
+      if (!_disposed) {
+        _connectionState.value = RemoteConnectionState.disconnected;
+      }
+      return;
     }
+    _connectionState.value = RemoteConnectionState.connecting;
+    _scheduleHubReconnect();
+  }
+
+  void _scheduleHubReconnect() {
+    if (_disposed || _manualDisconnect || _hubTargetTv == null) return;
+    _hubReconnectTimer?.cancel();
+    final idx =
+        _hubReconnectAttempt.clamp(0, _hubReconnectBackoffMs.length - 1);
+    final delayMs = _hubReconnectBackoffMs[idx];
+    final shouldRediscover = _hubReconnectAttempt >= 1;
+    if (_hubReconnectAttempt < _hubReconnectBackoffMs.length - 1) {
+      _hubReconnectAttempt++;
+    }
+    _hubReconnectTimer = Timer(Duration(milliseconds: delayMs), () async {
+      _hubReconnectTimer = null;
+      if (_disposed || _manualDisconnect || _hubTargetTv == null) return;
+      final ok = await _tryConnectTvHub(
+        _hubTargetTv!,
+        allowRediscover: shouldRediscover,
+      );
+      if (!ok && !_disposed && !_manualDisconnect) {
+        _connectionState.value = RemoteConnectionState.connecting;
+        _scheduleHubReconnect();
+      }
+    });
   }
 
   void _handleHubMessage(dynamic raw, PairedTv baseTv) {
     if (_disposed || !_usingTvHub || raw is! String) return;
+    _lastHubActivityAt = DateTime.now();
 
     Map<String, dynamic>? msg;
     try {
@@ -456,7 +594,9 @@ class DirectLoungeTransport implements RemoteTransport {
     } catch (_) {
       return;
     }
-    if (msg == null || msg['type'] != 'state') return;
+    if (msg == null) return;
+    if (msg['type'] == 'pong') return;
+    if (msg['type'] != 'state') return;
 
     _connectionState.value = RemoteConnectionState.connected;
     _connectionError.value = null;
@@ -534,7 +674,7 @@ class DirectLoungeTransport implements RemoteTransport {
       }
     }
 
-    await _closeTvHub();
+    _closeTvHub(clearTarget: true);
 
     try {
       final ok = await _lounge.connect(
@@ -704,11 +844,58 @@ class DirectLoungeTransport implements RemoteTransport {
   }
 
   @override
+  Future<void> ensureConnected() async {
+    if (_disposed || _manualDisconnect) return;
+
+    final ws = _hubSocket;
+    if (_usingTvHub && ws != null && ws.readyState == WebSocket.open) {
+      if (DateTime.now().difference(_lastHubActivityAt) <=
+          const Duration(seconds: 5)) {
+        _sendHubJson({'type': 'ping'});
+        return;
+      }
+      _handleHubClosed(ws);
+      return;
+    }
+
+    final target = _hubTargetTv;
+    if (target != null && target.hasHub) {
+      _hubReconnectTimer?.cancel();
+      _hubReconnectTimer = null;
+      _connectionState.value = RemoteConnectionState.connecting;
+      final ok = await _tryConnectTvHub(target, allowRediscover: true);
+      if (!ok && !_disposed && !_manualDisconnect) {
+        _connectionState.value = RemoteConnectionState.connecting;
+        _scheduleHubReconnect();
+      }
+      return;
+    }
+
+    final active = _activeTv.value;
+    if (active != null &&
+        _connectionState.value != RemoteConnectionState.connected) {
+      await connect(active);
+    }
+  }
+
+  @override
   Future<void> disconnect() async {
+    _manualDisconnect = true;
     _lastHydratedListId = null;
-    await _closeTvHub();
-    await _roomSync.stop();
-    await _lounge.disconnect();
+    _seekHoldUntil = null;
+    _seekHoldTarget = null;
+    _seekHoldVideoId = null;
+    _closeTvHub(clearTarget: true);
+    await Future.wait([
+      _roomSync
+          .stop()
+          .timeout(const Duration(milliseconds: 500), onTimeout: () {})
+          .catchError((_) {}),
+      _lounge
+          .disconnect()
+          .timeout(const Duration(milliseconds: 500), onTimeout: () {})
+          .catchError((_) {}),
+    ]);
     if (!_disposed) {
       _activeTv.value = null;
       _connectionError.value = null;
@@ -848,15 +1035,23 @@ class DirectLoungeTransport implements RemoteTransport {
 
   @override
   Future<void> seekTo(double seconds) async {
+    final target = math.max(0.0, seconds);
+    _seekHoldTarget = target;
+    _seekHoldVideoId = _playbackSnapshot.value.videoId;
+    _seekHoldUntil = DateTime.now().add(const Duration(milliseconds: 1500));
+    _playbackSnapshot.value = _playbackSnapshot.value.copyWith(
+      positionSeconds: target,
+      updatedAt: DateTime.now(),
+    );
     if (_usingTvHub) {
       _sendHubJson({
         'type': 'command',
         'action': 'seekTo',
-        'seconds': seconds,
+        'seconds': target,
       });
       return;
     }
-    await _lounge.seekTo(seconds);
+    await _lounge.seekTo(target);
   }
 
   @override
@@ -883,8 +1078,9 @@ class DirectLoungeTransport implements RemoteTransport {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _manualDisconnect = true;
 
-    await _closeTvHub();
+    _closeTvHub(clearTarget: true);
 
     await _eventsSub?.cancel();
     await _playbackSub?.cancel();

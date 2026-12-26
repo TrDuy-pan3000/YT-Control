@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../../core/models/song.dart';
 import '../../core/services/youtube_search_service.dart';
@@ -35,6 +36,12 @@ class TvHubServer {
   final Duration _postWakeSettle;
   final Duration _playConfirmTimeout;
   final int _maxColdPlayRetries;
+  final Duration _positionSyncInterval;
+  Timer? _positionSyncTimer;
+  Timer? _postActionSyncTimer;
+  double? _localSeekOverride;
+  DateTime? _localSeekHoldUntil;
+  String? _localSeekVideoId;
   int _playAttemptId = 0;
 
   final StreamController<Map<String, dynamic>> _stateController =
@@ -75,6 +82,7 @@ class TvHubServer {
     Duration postWakeSettle = const Duration(milliseconds: 1500),
     Duration playConfirmTimeout = const Duration(milliseconds: 2200),
     int maxColdPlayRetries = 2,
+    Duration positionSyncInterval = const Duration(seconds: 4),
   })  : _tvName = tvName.trim().isEmpty ? 'YT Karaoke TV' : tvName.trim(),
         _port = port,
         _discoveryPort = discoveryPort,
@@ -93,13 +101,36 @@ class TvHubServer {
         _wakeTimeout = wakeTimeout,
         _postWakeSettle = postWakeSettle,
         _playConfirmTimeout = playConfirmTimeout,
-        _maxColdPlayRetries = maxColdPlayRetries;
+        _maxColdPlayRetries = maxColdPlayRetries,
+        _positionSyncInterval = positionSyncInterval;
 
   PlaybackSnapshot _effectivePlaybackSnapshot() {
+    final now = DateTime.now();
     final base = _lounge.playbackSnapshot;
+    var effectivePos = base.interpolatedPosition(now);
+    final seekOverride = _localSeekOverride;
+    final seekUntil = _localSeekHoldUntil;
+    if (seekOverride != null &&
+        seekUntil != null &&
+        now.isBefore(seekUntil) &&
+        base.videoId == _localSeekVideoId) {
+      if ((effectivePos - seekOverride).abs() <= 3.0) {
+        _localSeekOverride = null;
+        _localSeekHoldUntil = null;
+      } else {
+        effectivePos = seekOverride;
+      }
+    }
     final override = _localVolumeOverride;
-    if (override == null) return base;
-    return base.copyWith(volume: override, muted: override == 0);
+    if (override == null) {
+      return base.copyWith(positionSeconds: effectivePos, updatedAt: now);
+    }
+    return base.copyWith(
+      positionSeconds: effectivePos,
+      updatedAt: now,
+      volume: override,
+      muted: override == 0,
+    );
   }
 
   int? get boundPort => _httpServer?.port;
@@ -148,6 +179,18 @@ class TvHubServer {
 
     if (_enableUdp) {
       await _startUdpResponder(server.port);
+    }
+
+    if (_positionSyncInterval > Duration.zero) {
+      _positionSyncTimer = Timer.periodic(_positionSyncInterval, (_) {
+        if (_stopped || _wsClients.isEmpty) return;
+        if (_lounge.connectionState != RemoteConnectionState.connected) return;
+        final state = _lounge.playbackSnapshot.state;
+        if (state == LoungePlaybackState.playing ||
+            state == LoungePlaybackState.buffering) {
+          unawaited(_lounge.getNowPlaying());
+        }
+      });
     }
 
     final getter = _onGetLocalVolume;
@@ -247,12 +290,25 @@ class TvHubServer {
     await request.response.close();
   }
 
+  void _schedulePostActionSync() {
+    if (_positionSyncInterval <= Duration.zero || _stopped) return;
+    _postActionSyncTimer?.cancel();
+    _postActionSyncTimer = Timer(const Duration(milliseconds: 750), () {
+      if (_stopped ||
+          _lounge.connectionState != RemoteConnectionState.connected) {
+        return;
+      }
+      unawaited(_lounge.getNowPlaying());
+    });
+  }
+
   void _handleWsClient(WebSocket ws) {
     if (!_running || _stopped) {
       ws.close();
       return;
     }
 
+    ws.pingInterval = const Duration(seconds: 5);
     _wsClients.add(ws);
     _queue.updateSyncMetadata(
       syncMode: 'tv_hub',
@@ -264,7 +320,7 @@ class TvHubServer {
     ws.listen(
       (data) {
         if (!_running || _stopped || data is! String) return;
-        _handleIncomingWsMessage(data);
+        _handleIncomingWsMessage(ws, data);
       },
       onDone: () => _removeWsClient(ws),
       onError: (_) => _removeWsClient(ws),
@@ -283,7 +339,7 @@ class TvHubServer {
     _broadcastState();
   }
 
-  void _handleIncomingWsMessage(String raw) {
+  void _handleIncomingWsMessage(WebSocket ws, String raw) {
     dynamic decoded;
     try {
       decoded = jsonDecode(raw);
@@ -293,6 +349,18 @@ class TvHubServer {
     if (decoded is! Map) return;
     final map = Map<String, dynamic>.from(decoded);
     final type = map['type'];
+
+    if (type == 'ping') {
+      try {
+        if (ws.readyState == WebSocket.open) {
+          ws.add(jsonEncode({
+            'type': 'pong',
+            'ts': DateTime.now().millisecondsSinceEpoch,
+          }));
+        }
+      } catch (_) {}
+      return;
+    }
 
     if (type == 'queue') {
       _runSerialized(() => _handleQueueMessage(map));
@@ -370,6 +438,8 @@ class TvHubServer {
         return;
     }
 
+    // Broadcast queue mutation immediately (< 15ms) before awaiting TV wake/Lounge.
+    _broadcastState();
     try {
       await _executePlan(plan);
     } finally {
@@ -400,6 +470,7 @@ class TvHubServer {
             } else {
               await _lounge.play();
             }
+            _schedulePostActionSync();
           } finally {
             _broadcastState();
           }
@@ -408,12 +479,15 @@ class TvHubServer {
       case 'pause':
         _playAttemptId++;
         unawaited(_lounge.pause());
+        _schedulePostActionSync();
         break;
       case 'next':
         _runSerialized(() async {
           final plan = _queue.next();
+          _broadcastState();
           try {
             await _executePlan(plan);
+            _schedulePostActionSync();
           } finally {
             _broadcastState();
           }
@@ -422,8 +496,10 @@ class TvHubServer {
       case 'previous':
         _runSerialized(() async {
           final plan = _queue.previous();
+          _broadcastState();
           try {
             await _executePlan(plan);
+            _schedulePostActionSync();
           } finally {
             _broadcastState();
           }
@@ -432,7 +508,14 @@ class TvHubServer {
       case 'seekTo':
         final seconds = map['seconds'];
         if (seconds is num) {
-          unawaited(_lounge.seekTo(seconds.toDouble()));
+          final target = math.max(0.0, seconds.toDouble());
+          _localSeekOverride = target;
+          _localSeekVideoId = _lounge.playbackSnapshot.videoId;
+          _localSeekHoldUntil =
+              DateTime.now().add(const Duration(milliseconds: 1500));
+          _broadcastState();
+          unawaited(_lounge.seekTo(target));
+          _schedulePostActionSync();
         }
         break;
       case 'setVolume':
@@ -878,6 +961,10 @@ class TvHubServer {
     _stopped = true;
     _running = false;
     _playAttemptId++;
+    _positionSyncTimer?.cancel();
+    _positionSyncTimer = null;
+    _postActionSyncTimer?.cancel();
+    _postActionSyncTimer = null;
 
     await _loungeEventSub?.cancel();
     _loungeEventSub = null;

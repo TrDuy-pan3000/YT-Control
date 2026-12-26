@@ -49,6 +49,8 @@ class YouTubeLoungeClient {
   bool _volumeInFlight = false;
   int? _pendingVolume;
   DateTime? _volumeGraceUntil;
+  DateTime? _seekGraceUntil;
+  double? _seekGraceTarget;
 
   RemoteConnectionState _connectionState = RemoteConnectionState.disconnected;
   PlaybackSnapshot _playback = PlaybackSnapshot.initial();
@@ -434,6 +436,20 @@ class YouTubeLoungeClient {
           :final currentTime,
           :final duration,
         ):
+        var effectiveTime = currentTime;
+        final seekUntil = _seekGraceUntil;
+        final seekTarget = _seekGraceTarget;
+        if (seekUntil != null &&
+            seekTarget != null &&
+            videoId == _playback.videoId &&
+            DateTime.now().isBefore(seekUntil)) {
+          if ((currentTime - seekTarget).abs() <= 3.0) {
+            _seekGraceUntil = null;
+            _seekGraceTarget = null;
+          } else {
+            effectiveTime = _playback.positionSeconds;
+          }
+        }
         _emitPlayback(_playback.copyWith(
           videoId: videoId,
           clearVideoId: videoId == null,
@@ -442,15 +458,28 @@ class YouTubeLoungeClient {
           currentIndex: currentIndex,
           clearCurrentIndex: currentIndex == null,
           state: state,
-          positionSeconds: currentTime,
+          positionSeconds: effectiveTime,
           durationSeconds: duration,
           updatedAt: DateTime.now(),
         ));
         break;
       case StateChangeEvent(:final state, :final currentTime, :final duration):
+        var effectiveTime = currentTime;
+        final seekUntil = _seekGraceUntil;
+        final seekTarget = _seekGraceTarget;
+        if (seekUntil != null &&
+            seekTarget != null &&
+            DateTime.now().isBefore(seekUntil)) {
+          if ((currentTime - seekTarget).abs() <= 3.0) {
+            _seekGraceUntil = null;
+            _seekGraceTarget = null;
+          } else {
+            effectiveTime = _playback.positionSeconds;
+          }
+        }
         _emitPlayback(_playback.copyWith(
           state: state,
-          positionSeconds: currentTime,
+          positionSeconds: effectiveTime,
           durationSeconds: duration > 0 ? duration : _playback.durationSeconds,
           updatedAt: DateTime.now(),
         ));
@@ -470,11 +499,25 @@ class YouTubeLoungeClient {
         ));
         break;
       case PlaylistModifiedEvent(:final videoId, :final listId):
-        _emitPlayback(_playback.copyWith(
-          videoId: videoId ?? _playback.videoId,
-          listId: listId ?? _playback.listId,
-          updatedAt: DateTime.now(),
-        ));
+        final changedVideo = videoId != null && videoId != _playback.videoId;
+        if (changedVideo) {
+          _seekGraceUntil = null;
+          _seekGraceTarget = null;
+          _emitPlayback(_playback.copyWith(
+            videoId: videoId,
+            listId: listId ?? _playback.listId,
+            state: LoungePlaybackState.buffering,
+            positionSeconds: 0,
+            durationSeconds: 0,
+            updatedAt: DateTime.now(),
+          ));
+        } else {
+          _emitPlayback(_playback.copyWith(
+            videoId: videoId ?? _playback.videoId,
+            listId: listId ?? _playback.listId,
+            updatedAt: DateTime.now(),
+          ));
+        }
         break;
     }
 
@@ -574,8 +617,16 @@ class YouTubeLoungeClient {
   Future<bool> next() => sendCommand('next');
   Future<bool> previous() => sendCommand('previous');
 
-  Future<bool> seekTo(double seconds) =>
-      sendCommand('seekTo', {'newTime': max(0, seconds).toStringAsFixed(1)});
+  Future<bool> seekTo(double seconds) {
+    final target = max(0.0, seconds);
+    _seekGraceTarget = target;
+    _seekGraceUntil = DateTime.now().add(const Duration(milliseconds: 1500));
+    _emitPlayback(_playback.copyWith(
+      positionSeconds: target,
+      updatedAt: DateTime.now(),
+    ));
+    return sendCommand('seekTo', {'newTime': target.toStringAsFixed(1)});
+  }
 
   Future<bool> setVolume(int level) async {
     final target = level.clamp(0, 100);
@@ -606,6 +657,8 @@ class YouTubeLoungeClient {
     _connectionGeneration++;
     _pendingVolume = null;
     _volumeGraceUntil = null;
+    _seekGraceUntil = null;
+    _seekGraceTarget = null;
     _pollClient?.close();
     _pollClient = null;
     _sid = null;

@@ -224,4 +224,43 @@ void main() {
       await responder.stop();
     }
   });
+
+  test('discoverNearbyTvs early-exits promptly once a TV Hub responds', () async {
+    final probeTemp = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final udpPort = probeTemp.port;
+    probeTemp.close();
+
+    final responder = await RawDatagramSocket.bind(
+      InternetAddress.loopbackIPv4,
+      udpPort,
+      reuseAddress: true,
+    );
+    final sub = responder.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final d = responder.receive();
+      if (d == null) return;
+      responder.send(
+        'YT_CONTROL_TV_HUB_V3:scr_fast:48723:VFYtRmFzdA=='.codeUnits,
+        d.address,
+        d.port,
+      );
+    });
+
+    try {
+      final sw = Stopwatch()..start();
+      final found = await LanRoomSync.discoverNearbyTvs(
+        timeout: const Duration(milliseconds: 1600),
+        discoveryPort: udpPort,
+        probeAddress: InternetAddress.loopbackIPv4,
+      );
+      sw.stop();
+
+      expect(found.length, 1);
+      expect(found.single.hasHub, isTrue);
+      expect(sw.elapsedMilliseconds, lessThan(550));
+    } finally {
+      await sub.cancel();
+      responder.close();
+    }
+  });
 }

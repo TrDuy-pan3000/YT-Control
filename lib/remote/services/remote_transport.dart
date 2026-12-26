@@ -20,6 +20,7 @@ abstract class RemoteTransport {
   Future<void> removeSavedTv(String screenId);
   Future<bool> checkTvOnline(PairedTv tv);
   Future<bool> connect(PairedTv tv);
+  Future<void> ensureConnected();
   Future<void> disconnect();
   Future<List<Song>> searchSongs(String keyword, {bool karaokeMode = true});
   Future<List<String>> getSuggestions(String query, {bool karaokeMode = true});

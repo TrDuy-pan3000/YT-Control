@@ -129,4 +129,21 @@ void main() {
       expect(parser.lastEventId, equals(14));
     });
   });
+
+  group('PlaybackSnapshot clock-skew immunity', () {
+    test('fromJson uses snapshotAgeMs relative to local clock', () {
+      final before = DateTime.now();
+      final snap = PlaybackSnapshot.fromJson({
+        'videoId': 'v1',
+        'state': 'playing',
+        'positionSeconds': 50.0,
+        'durationSeconds': 200.0,
+        // Deliberately bogus remote timestamp far in the past (clock skew).
+        'updatedAt': '2020-01-01T00:00:00.000Z',
+        'snapshotAgeMs': 500,
+      });
+      final interp = snap.interpolatedPosition(before.add(const Duration(milliseconds: 500)));
+      expect(interp, inInclusiveRange(50.3, 52.0));
+    });
+  });
 }

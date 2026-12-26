@@ -622,10 +622,13 @@ class LanRoomSync {
     Duration timeout = const Duration(milliseconds: 1600),
     int discoveryPort = defaultRoomDiscoveryPort,
     InternetAddress? probeAddress,
+    bool earlyExitAfterHub = true,
+    Duration hubGraceWindow = const Duration(milliseconds: 120),
   }) async {
     RawDatagramSocket? socket;
     final found = <String, PairedTv>{};
     final probeBytes = utf8.encode(tvDiscoverProbe);
+    DateTime? firstHubSeenAt;
 
     try {
       socket = await RawDatagramSocket.bind(
@@ -647,6 +650,7 @@ class LanRoomSync {
               hostAddress: datagram.address.address,
             );
             if (hubBeacon != null) {
+              firstHubSeenAt ??= DateTime.now();
               final key = hubBeacon.screenId.isNotEmpty
                   ? hubBeacon.screenId
                   : 'hub:${hubBeacon.hostAddress}:${hubBeacon.wsPort}';
@@ -692,16 +696,26 @@ class LanRoomSync {
         }
       }
 
-      // Send multiple spaced bursts so Wi-Fi power-save phones catch at least one.
+      // Send multiple spaced bursts so Wi-Fi power-save phones catch at least one,
+      // but return promptly once a TV Hub answers.
       final stepMs = timeout.inMilliseconds >= 1200 ? 350 : 200;
       final sw = Stopwatch()..start();
+      var nextSendAt = Duration.zero;
       while (sw.elapsed < timeout) {
-        sendAll();
+        if (sw.elapsed >= nextSendAt && firstHubSeenAt == null) {
+          sendAll();
+          nextSendAt = sw.elapsed + Duration(milliseconds: stepMs);
+        }
+        if (earlyExitAfterHub && firstHubSeenAt != null) {
+          final elapsedSinceHub = DateTime.now().difference(firstHubSeenAt!);
+          if (elapsedSinceHub >= hubGraceWindow) break;
+        }
         final remaining = timeout - sw.elapsed;
         if (remaining <= Duration.zero) break;
-        final wait = remaining.inMilliseconds < stepMs
+        final sliceMs = (earlyExitAfterHub && firstHubSeenAt != null) ? 30 : 40;
+        final wait = remaining.inMilliseconds < sliceMs
             ? remaining
-            : Duration(milliseconds: stepMs);
+            : Duration(milliseconds: sliceMs);
         await Future<void>.delayed(wait);
       }
 

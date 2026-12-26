@@ -711,4 +711,88 @@ void main() {
       await fakeHttp.closePolls();
     }
   });
+
+  test('WS ping gets pong, seekTo broadcasts optimistically, and periodic getNowPlaying syncs', () async {
+    final fakeHttp = _FakeLoungeHttpClient();
+    final lounge = YouTubeLoungeClient(httpClient: fakeHttp);
+    final server = TvHubServer(
+      tvName: 'TV Phòng Khách',
+      port: 0,
+      enableUdp: false,
+      bindAddress: InternetAddress.loopbackIPv4,
+      loungeClient: lounge,
+      positionSyncInterval: const Duration(milliseconds: 150),
+    );
+
+    WebSocket? ws;
+    StreamSubscription<dynamic>? sub;
+    try {
+      final wsPort = await server.start();
+      await server.connectSmartTube(
+        PairedTv(
+          screenId: 'scr_sync_01',
+          loungeToken: 'tok-sync',
+          name: 'TV Phòng Khách',
+          lastConnectedAt: DateTime.now(),
+        ),
+      );
+      fakeHttp.commands.clear();
+
+      final rawMessages = <Map<String, dynamic>>[];
+      ws = await WebSocket.connect('ws://127.0.0.1:$wsPort/hub');
+      sub = ws.listen((data) {
+        if (data is String) {
+          rawMessages.add(jsonDecode(data) as Map<String, dynamic>);
+        }
+      });
+
+      await _waitFor(() => server.clientCount == 1);
+
+      // 1. Ping -> Pong
+      ws.add(jsonEncode({'type': 'ping'}));
+      await _waitFor(() => rawMessages.any((m) => m['type'] == 'pong'));
+
+      // 2. Playing triggers periodic getNowPlaying
+      fakeHttp.pushPollEvents([
+        [
+          3,
+          [
+            'nowPlaying',
+            {
+              'videoId': 'vid_sync_01',
+              'state': '1',
+              'currentTime': '10.0',
+              'duration': '200',
+            }
+          ]
+        ]
+      ]);
+      await _waitFor(
+        () => fakeHttp.commands.any((c) => c.sc == 'getNowPlaying'),
+      );
+
+      // 3. seekTo broadcasts optimistically immediately before Lounge echoes back
+      ws.add(jsonEncode({
+        'type': 'command',
+        'action': 'seekTo',
+        'seconds': 75.0,
+      }));
+      await _waitFor(() => rawMessages.any((m) {
+            if (m['type'] != 'state') return false;
+            final p = m['playbackSnapshot'] as Map<String, dynamic>?;
+            final pos = p?['positionSeconds'];
+            return pos is num && (pos - 75.0).abs() <= 1.0;
+          }));
+      expect(
+        fakeHttp.commands.any((c) => c.sc == 'seekTo' && c.params['newTime'] == '75.0'),
+        isTrue,
+      );
+    } finally {
+      await sub?.cancel();
+      await ws?.close();
+      await server.stop();
+      await lounge.dispose();
+      await fakeHttp.closePolls();
+    }
+  });
 }

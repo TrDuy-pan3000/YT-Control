@@ -199,6 +199,8 @@ class PlaybackSnapshot {
         'volume': volume,
         'muted': muted,
         'updatedAt': updatedAt.toIso8601String(),
+        'snapshotAgeMs':
+            DateTime.now().difference(updatedAt).inMilliseconds.clamp(0, 3600000),
       };
 
   factory PlaybackSnapshot.fromJson(Map<String, dynamic> json) {
@@ -206,6 +208,14 @@ class PlaybackSnapshot {
     final dur = json['durationSeconds'];
     final vol = json['volume'];
     final rawDate = json['updatedAt'];
+    final rawAge = json['snapshotAgeMs'];
+    final resolvedUpdatedAt = rawAge is num
+        ? DateTime.now().subtract(
+            Duration(milliseconds: rawAge.toInt().clamp(0, 3600000)),
+          )
+        : (rawDate is String
+            ? (DateTime.tryParse(rawDate) ?? DateTime.now())
+            : DateTime.now());
     return PlaybackSnapshot(
       videoId: json['videoId'] as String?,
       listId: json['listId'] as String?,
@@ -217,9 +227,7 @@ class PlaybackSnapshot {
       durationSeconds: dur is num ? dur.toDouble() : 0,
       volume: vol is num ? vol.toInt().clamp(0, 100) : 100,
       muted: json['muted'] == true,
-      updatedAt: rawDate is String
-          ? (DateTime.tryParse(rawDate) ?? DateTime.now())
-          : DateTime.now(),
+      updatedAt: resolvedUpdatedAt,
     );
   }
 }

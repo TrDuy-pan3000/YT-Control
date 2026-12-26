@@ -139,7 +139,7 @@ class _SearchBarWidgetState extends State<SearchBarWidget> {
     _lastText = text;
     widget.onQueryChanged?.call(text);
     _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 500), () {
+    _debounceTimer = Timer(const Duration(milliseconds: 320), () {
       widget.onSearch(text, _isKaraokeMode);
     });
   }

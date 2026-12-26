@@ -22,7 +22,8 @@ class LoungeControlScreen extends StatefulWidget {
   State<LoungeControlScreen> createState() => _LoungeControlScreenState();
 }
 
-class _LoungeControlScreenState extends State<LoungeControlScreen> {
+class _LoungeControlScreenState extends State<LoungeControlScreen>
+    with WidgetsBindingObserver {
   static const String _recentSearchesKey = 'recent_searches_v1';
   static const int _maxRecentSearches = 6;
   static const int _maxSuggestions = 6;
@@ -55,8 +56,19 @@ class _LoungeControlScreenState extends State<LoungeControlScreen> {
   @override
   void initState() {
     super.initState();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tickPosition());
+    WidgetsBinding.instance.addObserver(this);
+    _ticker = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => _tickPosition(),
+    );
     _loadRecentSearches();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _initialized && mounted) {
+      unawaited(_transport.ensureConnected());
+    }
   }
 
   @override
@@ -73,6 +85,7 @@ class _LoungeControlScreenState extends State<LoungeControlScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _suggestTimer?.cancel();
     if (_initialized) {
@@ -134,7 +147,12 @@ class _LoungeControlScreenState extends State<LoungeControlScreen> {
     if (!_initialized) return;
     final snap = _transport.playbackSnapshot.value;
     if (snap.state == LoungePlaybackState.playing) {
-      _positionNotifier.value = snap.interpolatedPosition(DateTime.now());
+      final nextPos = snap.interpolatedPosition(DateTime.now());
+      final prevPos = _positionNotifier.value;
+      if ((nextPos - prevPos).abs() >= 0.4 ||
+          nextPos.round() != prevPos.round()) {
+        _positionNotifier.value = nextPos;
+      }
     }
   }
 
@@ -515,7 +533,9 @@ class _LoungeControlScreenState extends State<LoungeControlScreen> {
   }
 
   Future<void> _switchTv() async {
-    await _transport.disconnect();
+    await _transport
+        .disconnect()
+        .timeout(const Duration(milliseconds: 600), onTimeout: () {});
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
@@ -845,6 +865,87 @@ class _LoungeControlScreenState extends State<LoungeControlScreen> {
     );
   }
 
+  Widget _buildReconnectBanner() {
+    return ValueListenableBuilder<RemoteConnectionState>(
+      valueListenable: _transport.connectionState,
+      builder: (context, state, _) {
+        if (state == RemoteConnectionState.connected) {
+          return const SizedBox.shrink();
+        }
+        final isConnecting = state == RemoteConnectionState.connecting;
+        final accentColor = isConnecting ? AppColors.warning : AppColors.error;
+        final label = isConnecting
+            ? 'Đang kết nối lại TV...'
+            : 'Mất kết nối TV';
+        return Container(
+          margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: accentColor.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: accentColor.withValues(alpha: 0.4),
+              width: 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              if (isConnecting)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.warning,
+                  ),
+                )
+              else
+                const Icon(
+                  Icons.wifi_off_rounded,
+                  size: 16,
+                  color: AppColors.error,
+                ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: accentColor,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(
+                onPressed: () => unawaited(_transport.ensureConnected()),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  backgroundColor: AppColors.surfaceElevated,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    side: const BorderSide(color: AppColors.border, width: 1),
+                  ),
+                ),
+                child: const Text(
+                  'Kết nối lại',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildPhoneLayout() {
     final bool showingSuggestions = _showSuggestions && _suggestions.isNotEmpty;
 
@@ -852,6 +953,7 @@ class _LoungeControlScreenState extends State<LoungeControlScreen> {
       top: false,
       child: Column(
         children: [
+          _buildReconnectBanner(),
           SearchBarWidget(
             controller: _searchController,
             focusNode: _searchFocusNode,
@@ -988,6 +1090,7 @@ class _LoungeControlScreenState extends State<LoungeControlScreen> {
           flex: 56,
           child: Column(
             children: [
+              _buildReconnectBanner(),
               SearchBarWidget(
                 controller: _searchController,
                 focusNode: _searchFocusNode,

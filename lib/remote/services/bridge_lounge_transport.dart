@@ -41,6 +41,9 @@ class BridgeLoungeTransport implements RemoteTransport {
   bool _wsStarted = false;
   bool _disposed = false;
   DateTime? _volumeHoldUntil;
+  DateTime? _seekHoldUntil;
+  double? _seekHoldTarget;
+  String? _seekHoldVideoId;
   bool _volumeInFlight = false;
   int? _pendingVolume;
 
@@ -214,18 +217,38 @@ class BridgeLoungeTransport implements RemoteTransport {
   }
 
   PlaybackSnapshot _mergeIncomingPlayback(PlaybackSnapshot incoming) {
+    final now = DateTime.now();
+    var merged = incoming;
     final holdUntil = _volumeHoldUntil;
-    if (holdUntil != null && DateTime.now().isBefore(holdUntil)) {
+    if (holdUntil != null && now.isBefore(holdUntil)) {
       if ((incoming.volume - _playbackSnapshot.value.volume).abs() <= 2) {
         _volumeHoldUntil = null;
-        return incoming;
+      } else {
+        merged = merged.copyWith(
+          volume: _playbackSnapshot.value.volume,
+          muted: _playbackSnapshot.value.muted,
+        );
       }
-      return incoming.copyWith(
-        volume: _playbackSnapshot.value.volume,
-        muted: _playbackSnapshot.value.muted,
-      );
     }
-    return incoming;
+    final seekUntil = _seekHoldUntil;
+    final seekTarget = _seekHoldTarget;
+    if (seekUntil != null && seekTarget != null) {
+      if (now.isAfter(seekUntil) || incoming.videoId != _seekHoldVideoId) {
+        _seekHoldUntil = null;
+        _seekHoldTarget = null;
+        _seekHoldVideoId = null;
+      } else if ((incoming.positionSeconds - seekTarget).abs() <= 3.0) {
+        _seekHoldUntil = null;
+        _seekHoldTarget = null;
+        _seekHoldVideoId = null;
+      } else {
+        merged = merged.copyWith(
+          positionSeconds: seekTarget,
+          updatedAt: _playbackSnapshot.value.updatedAt,
+        );
+      }
+    }
+    return merged;
   }
 
   void _handleWsMessage(dynamic raw) {
@@ -480,6 +503,16 @@ class BridgeLoungeTransport implements RemoteTransport {
   }
 
   @override
+  Future<void> ensureConnected() async {
+    if (_disposed) return;
+    if (_wsChannel == null && _wsStarted) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+      _connectWs();
+    }
+  }
+
+  @override
   Future<void> disconnect() async {
     try {
       await _http.post(_uri('/api/disconnect'));
@@ -593,10 +626,20 @@ class BridgeLoungeTransport implements RemoteTransport {
   Future<void> previous() => _postJson('/api/command', {'action': 'previous'});
 
   @override
-  Future<void> seekTo(double seconds) => _postJson(
-        '/api/command',
-        {'action': 'seekTo', 'seconds': seconds},
-      );
+  Future<void> seekTo(double seconds) {
+    final target = seconds < 0 ? 0.0 : seconds;
+    _seekHoldTarget = target;
+    _seekHoldVideoId = _playbackSnapshot.value.videoId;
+    _seekHoldUntil = DateTime.now().add(const Duration(milliseconds: 1500));
+    _playbackSnapshot.value = _playbackSnapshot.value.copyWith(
+      positionSeconds: target,
+      updatedAt: DateTime.now(),
+    );
+    return _postJson(
+      '/api/command',
+      {'action': 'seekTo', 'seconds': target},
+    );
+  }
 
   @override
   Future<void> setVolume(int level) async {

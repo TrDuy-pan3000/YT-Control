@@ -3,9 +3,22 @@ import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/song.dart';
 
+class _CacheEntry<T> {
+  final T value;
+  final DateTime cachedAt;
+
+  const _CacheEntry(this.value, this.cachedAt);
+}
+
 class YouTubeSearchService {
   static const Duration _suggestionTimeout = Duration(milliseconds: 2500);
+  static const Duration _requestTimeout = Duration(seconds: 10);
+  static const Duration _cacheTtl = Duration(minutes: 5);
+  static const int _maxCacheEntries = 24;
   static const int _maxSuggestions = 8;
+
+  final Map<String, _CacheEntry<List<Song>>> _searchCache = {};
+  final Map<String, _CacheEntry<List<String>>> _suggestCache = {};
 
   YoutubeExplode? _yt;
   http.Client? _httpClient;
@@ -25,18 +38,42 @@ class YouTubeSearchService {
     return _httpClient!;
   }
 
+  T? _readCache<T>(Map<String, _CacheEntry<T>> cache, String key) {
+    final entry = cache[key];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.cachedAt) > _cacheTtl) {
+      cache.remove(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  void _writeCache<T>(Map<String, _CacheEntry<T>> cache, String key, T value) {
+    cache.remove(key);
+    if (cache.length >= _maxCacheEntries) {
+      cache.remove(cache.keys.first);
+    }
+    cache[key] = _CacheEntry(value, DateTime.now());
+  }
+
   /// Tìm kiếm bài hát.
   /// [karaokeMode] = true → tự động append " karaoke" vào keyword.
   /// Trả về danh sách tối đa 20 kết quả.
   Future<List<Song>> search(String keyword, {bool karaokeMode = true}) async {
-    if (keyword.trim().isEmpty) return [];
+    final trimmed = keyword.trim();
+    if (trimmed.isEmpty) return [];
 
-    final query = karaokeMode ? '${keyword.trim()} karaoke' : keyword.trim();
+    final cacheKey = '$karaokeMode:${trimmed.toLowerCase()}';
+    final cached = _readCache(_searchCache, cacheKey);
+    if (cached != null) return cached;
+
+    final query = karaokeMode ? '$trimmed karaoke' : trimmed;
 
     try {
-      final results = await _client.search.search(query);
+      final results =
+          await _client.search.search(query).timeout(_requestTimeout);
 
-      return results
+      final songs = results
           .where((v) => v.duration != null)  // Loại bỏ livestream
           .take(20)
           .map((video) => Song(
@@ -46,9 +83,13 @@ class YouTubeSearchService {
                 duration: formatDuration(video.duration!),
                 channelName: video.author,
               ))
-          .toList();
+          .toList(growable: false);
+      if (songs.isNotEmpty) {
+        _writeCache(_searchCache, cacheKey, songs);
+      }
+      return songs;
     } catch (e) {
-      // youtube_explode_dart lỗi hoặc mất mạng
+      // youtube_explode_dart lỗi, timeout hoặc mất mạng
       // Không crash app, trả về danh sách rỗng
       return [];
     }
@@ -61,7 +102,7 @@ class YouTubeSearchService {
     if (trimmed.isEmpty) return null;
 
     try {
-      final video = await _client.videos.get(trimmed);
+      final video = await _client.videos.get(trimmed).timeout(_requestTimeout);
       return Song(
         videoId: video.id.value,
         title: video.title,
@@ -84,7 +125,8 @@ class YouTubeSearchService {
       final videos = await _client.playlists
           .getVideos(trimmed)
           .take(limit)
-          .toList();
+          .toList()
+          .timeout(_requestTimeout);
 
       return videos
           .map((video) => Song(
@@ -108,6 +150,10 @@ class YouTubeSearchService {
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
+
+    final cacheKey = '$karaokeMode:${trimmed.toLowerCase()}';
+    final cached = _readCache(_suggestCache, cacheKey);
+    if (cached != null) return cached;
 
     try {
       final uri = Uri.parse(
@@ -133,6 +179,9 @@ class YouTubeSearchService {
           suggestions.add(cleaned);
           if (suggestions.length >= _maxSuggestions) break;
         }
+      }
+      if (suggestions.isNotEmpty) {
+        _writeCache(_suggestCache, cacheKey, suggestions);
       }
       return suggestions;
     } catch (_) {

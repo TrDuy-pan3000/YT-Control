@@ -64,6 +64,8 @@ class _FakeRemoteTransport implements RemoteTransport {
   @override
   Future<bool> connect(PairedTv tv) async => false;
   @override
+  Future<void> ensureConnected() async {}
+  @override
   Future<void> disconnect() async {}
   @override
   Future<List<Song>> searchSongs(String keyword, {bool karaokeMode = true}) async =>

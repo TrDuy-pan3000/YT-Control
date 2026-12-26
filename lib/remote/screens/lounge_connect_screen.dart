@@ -95,9 +95,8 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
     if (!mounted) return;
 
     final sorted = _sortedTvs(tvs);
-    _checkMissingStatuses(sorted);
 
-    // Always scan Wi-Fi simultaneously so TV Hub appears immediately.
+    // Always scan Wi-Fi simultaneously when no saved TV exists.
     if (sorted.isEmpty) {
       await _scanNearbyTvs();
       if (!mounted) return;
@@ -112,19 +111,22 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
         !_autoConnectCancelled &&
         sorted.isNotEmpty) {
       _autoConnectStarted = true;
-      if (!sorted.first.hasHub) {
+      PairedTv target = sorted.first;
+      if (!target.hasHub) {
         await _scanNearbyTvs();
         if (!mounted || _autoConnectCancelled) return;
         final refreshed = _sortedTvs(_transport.savedTvs.value);
-        final target = refreshed.isNotEmpty ? refreshed.first : sorted.first;
-        await _startAutoConnect(target);
-      } else {
+        target = refreshed.isNotEmpty ? refreshed.first : sorted.first;
+      }
+      final ok = await _startAutoConnect(target);
+      if (!ok && mounted && !_autoConnectCancelled) {
+        _checkMissingStatuses(_sortedTvs(_transport.savedTvs.value));
         _scanNearbyTvs();
-        await _startAutoConnect(sorted.first);
       }
       return;
     }
 
+    _checkMissingStatuses(sorted);
     _scanNearbyTvs();
   }
 
@@ -234,7 +236,7 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
 
   String _digitsOnly(String raw) => raw.replaceAll(RegExp(r'\D'), '');
 
-  Future<void> _startAutoConnect(PairedTv tv) async {
+  Future<bool> _startAutoConnect(PairedTv tv) async {
     setState(() {
       _isAutoConnecting = true;
       _autoConnectTvName = tv.name;
@@ -257,7 +259,7 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
       }
     }
 
-    if (!mounted) return;
+    if (!mounted) return false;
 
     if (_autoConnectCancelled) {
       setState(() {
@@ -265,12 +267,12 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
         _connectingScreenId = null;
         _autoConnectTvName = null;
       });
-      return;
+      return false;
     }
 
     if (ok) {
       _navigateToControl();
-      return;
+      return true;
     }
 
     setState(() {
@@ -282,6 +284,7 @@ class _LoungeConnectScreenState extends State<LoungeConnectScreen> {
             'Không thể kết nối tới "${tv.name}". Hãy kiểm tra TV đang mở SmartTube/YouTube.',
       );
     });
+    return false;
   }
 
   void _cancelAutoConnect() {
