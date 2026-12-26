@@ -37,7 +37,6 @@ class _TvPlayerWidgetState extends State<TvPlayerWidget> {
         verticalScrollBarEnabled: false,
         horizontalScrollBarEnabled: false,
         mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
-        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
       ),
       initialUrlRequest: URLRequest(
         url: WebUri('http://127.0.0.1:$serverPort/player'),

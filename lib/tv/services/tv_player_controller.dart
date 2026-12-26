@@ -140,8 +140,12 @@ class TvPlayerController extends ChangeNotifier {
     controller.addJavaScriptHandler(
       handlerName: 'onPlayerReady',
       callback: (_) {
-        if (currentVideoId != null) {
-          loadVideo(currentVideoId!, title: currentTitle);
+        try {
+          if (currentVideoId != null) {
+            loadVideo(currentVideoId!, title: currentTitle);
+          }
+        } catch (e) {
+          debugPrint('Error in onPlayerReady JS handler: $e');
         }
       },
     );
@@ -149,39 +153,67 @@ class TvPlayerController extends ChangeNotifier {
     controller.addJavaScriptHandler(
       handlerName: 'onVideoEnded',
       callback: (_) {
-        state = TvPlayerState.ended;
-        notifyListeners();
-        onVideoEnded?.call();
+        try {
+          state = TvPlayerState.ended;
+          notifyListeners();
+          onVideoEnded?.call();
+        } catch (e) {
+          debugPrint('Error in onVideoEnded JS handler: $e');
+        }
       },
     );
 
     controller.addJavaScriptHandler(
       handlerName: 'onStateChange',
       callback: (args) {
-        final stateName = args[0] as String;
-        state = _mapState(stateName);
-        notifyListeners();
+        try {
+          if (args.isNotEmpty) {
+            final stateVal = args[0];
+            final stateName = stateVal is String ? stateVal : 'unknown';
+            state = _mapState(stateName);
+            notifyListeners();
+          }
+        } catch (e) {
+          debugPrint('Error in onStateChange JS handler: $e');
+        }
       },
     );
 
     controller.addJavaScriptHandler(
       handlerName: 'onProgressSync',
       callback: (args) {
-        position = (args[0] as num).toDouble();
-        duration = (args[1] as num).toDouble();
-        if (args.length >= 3) {
-          volume = (args[2] as num).toInt();
+        try {
+          if (args.length >= 2) {
+            final rawPos = args[0];
+            final rawDur = args[1];
+            
+            position = (rawPos is num) ? rawPos.toDouble() : 0.0;
+            duration = (rawDur is num) ? rawDur.toDouble() : 0.0;
+            
+            if (args.length >= 3) {
+              final rawVol = args[2];
+              volume = (rawVol is num) ? rawVol.toInt() : 100;
+            }
+            onProgressSync?.call(position, duration, volume);
+          }
+        } catch (e) {
+          debugPrint('Error in onProgressSync JS handler: $e');
         }
-        onProgressSync?.call(position, duration, volume);
       },
     );
 
     controller.addJavaScriptHandler(
       handlerName: 'onVideoError',
       callback: (args) {
-        state = TvPlayerState.error;
-        notifyListeners();
-        onVideoError?.call(args[0].toString());
+        try {
+          state = TvPlayerState.error;
+          notifyListeners();
+          if (args.isNotEmpty) {
+            onVideoError?.call(args[0].toString());
+          }
+        } catch (e) {
+          debugPrint('Error in onVideoError JS handler: $e');
+        }
       },
     );
   }

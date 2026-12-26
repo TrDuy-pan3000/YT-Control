@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:yt_control/core/services/youtube_search_service.dart';
 
 void main() {
@@ -38,6 +41,36 @@ void main() {
       expect(results, isEmpty);
     });
 
+    test('getVideoById with empty string should return null immediately', () async {
+      final result = await service.getVideoById('');
+      expect(result, isNull);
+    });
+
+    test('getVideoById with space-only string should return null immediately', () async {
+      final result = await service.getVideoById('   ');
+      expect(result, isNull);
+    });
+
+    test('getVideoById with invalid id should return null without throwing', () async {
+      final result = await service.getVideoById('invalid_id_!!!');
+      expect(result, isNull);
+    });
+
+    test('getPlaylistSongs with empty string should return empty list immediately', () async {
+      final results = await service.getPlaylistSongs('');
+      expect(results, isEmpty);
+    });
+
+    test('getPlaylistSongs with space-only string should return empty list immediately', () async {
+      final results = await service.getPlaylistSongs('   ');
+      expect(results, isEmpty);
+    });
+
+    test('getPlaylistSongs with invalid listId should return empty list without throwing', () async {
+      final results = await service.getPlaylistSongs('invalid_playlist_!!!');
+      expect(results, isEmpty);
+    });
+
     // We can also have an integration test if network is available.
     // If it fails due to network, it will be handled gracefully.
     test('search "Mưa đêm" should return valid songs if internet is available', () async {
@@ -69,5 +102,88 @@ void main() {
       expect(results, isList);
     });
   });
+
+    group('getSuggestions', () {
+      test('empty and whitespace queries return empty list immediately', () async {
+        var called = false;
+        final mockClient = MockClient((request) async {
+          called = true;
+          return http.Response('[]', 200);
+        });
+        final suggestService = YouTubeSearchService(httpClient: mockClient);
+        addTearDown(() {
+          suggestService.dispose();
+          mockClient.close();
+        });
+
+        expect(await suggestService.getSuggestions(''), isEmpty);
+        expect(await suggestService.getSuggestions('   '), isEmpty);
+        expect(called, isFalse);
+      });
+
+      test('deduplicates case-insensitively and preserves Vietnamese text', () async {
+        final mockClient = MockClient((request) async {
+          expect(request.url.host, equals('suggestqueries.google.com'));
+          expect(request.url.path, equals('/complete/search'));
+          expect(request.url.queryParameters['client'], equals('firefox'));
+          expect(request.url.queryParameters['ds'], equals('yt'));
+          expect(request.url.queryParameters['hl'], equals('vi'));
+          expect(request.url.queryParameters['gl'], equals('VN'));
+          expect(request.url.queryParameters['q'], equals('mua dem'));
+
+          final body = jsonEncode([
+            'mua dem',
+            [
+              'mưa đêm tỉnh nhỏ',
+              'mưa đêm tỉnh nhỏ karaoke',
+              'Mưa đêm tỉnh nhỏ',
+            ],
+          ]);
+          return http.Response.bytes(
+            utf8.encode(body),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        });
+        final suggestService = YouTubeSearchService(httpClient: mockClient);
+        addTearDown(() {
+          suggestService.dispose();
+          mockClient.close();
+        });
+
+        final results = await suggestService.getSuggestions('mua dem');
+        expect(
+          results,
+          equals([
+            'mưa đêm tỉnh nhỏ',
+            'mưa đêm tỉnh nhỏ karaoke',
+          ]),
+        );
+      });
+
+      test('returns empty list on HTTP 500 or thrown exception without throwing', () async {
+        final errorClient = MockClient((request) async {
+          return http.Response('Internal Server Error', 500);
+        });
+        final errorService = YouTubeSearchService(httpClient: errorClient);
+        addTearDown(() {
+          errorService.dispose();
+          errorClient.close();
+        });
+
+        expect(await errorService.getSuggestions('abc'), isEmpty);
+
+        final throwingClient = MockClient((request) async {
+          throw Exception('Network failure');
+        });
+        final throwingService = YouTubeSearchService(httpClient: throwingClient);
+        addTearDown(() {
+          throwingService.dispose();
+          throwingClient.close();
+        });
+
+        expect(await throwingService.getSuggestions('abc'), isEmpty);
+      });
+    });
  });
 }
